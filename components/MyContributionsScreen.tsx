@@ -26,9 +26,8 @@ import {
   useMyReportedImages,
   useMyReports,
 } from '../hooks/useMyContributions';
-import { CARD_SUBMISSIONS_ENABLED, COLORS } from '../lib/constants';
+import { COLORS } from '../lib/constants';
 import { formatPoints } from '../lib/challenge';
-import { useDialog } from '../lib/DialogContext';
 import { getContributionsSeenAt, markContributionsSeen } from '../lib/contributionsSeen';
 import { useI18n } from '../lib/I18nContext';
 import { ImageStatus, ReportReason, ReportStatus } from '../lib/types';
@@ -47,8 +46,8 @@ import { ImageStatus, ReportReason, ReportStatus } from '../lib/types';
  *
  * Lo que justifica el sitio fijo es la lista de abajo. Antes se podia aportar y
  * no habia NINGUN sitio donde enterarse de si se aprobo: quien aporta a ciegas
- * no aporta dos veces. Aportar es la accion de arriba; saber en que quedo es la
- * razon de volver.
+ * no aporta dos veces. Aportar se hace desde la ficha de cada card; saber en
+ * que quedo es la razon de volver.
  */
 
 /**
@@ -81,7 +80,6 @@ const FILTERS: { id: Filter; key: string }[] = [
 export default function MyContributionsScreen() {
   const router = useRouter();
   const { t, lang } = useI18n();
-  const { alert } = useDialog();
   const { userId } = useAuth();
   const [filter, setFilter] = useState<Filter>('all');
   const { items, loading, error, refetch, silentRefetch } = useMyContributions(userId);
@@ -135,20 +133,6 @@ export default function MyContributionsScreen() {
     && !!r.resolvedAt
     && (prevSeenAt === null || r.resolvedAt > prevSeenAt);
 
-  // Aportar imagenes se hace desde la ficha de cada card: el boton explica
-  // eso y lleva al catalogo. Con propuestas de cards nuevas encendidas, abre
-  // directamente ese formulario.
-  const onContribute = () => {
-    if (CARD_SUBMISSIONS_ENABLED) {
-      router.push('/contribute/new-card');
-      return;
-    }
-    alert(t('contributeCtaHowTitle'), t('contributeCtaHowDesc'), [
-      { text: t('cancel'), style: 'cancel' },
-      { text: t('contributeCtaGo'), onPress: () => router.navigate('/') },
-    ]);
-  };
-
   // Total del concurso vigente: suma de los 0,5 de cada lado que sigue vigente.
   // Solo si hay estado del concurso (no hay concurso o la cuenta no participa
   // -> no se muestra).
@@ -171,12 +155,6 @@ export default function MyContributionsScreen() {
             <RefreshControl refreshing={false} onRefresh={refreshAll} tintColor={COLORS.purple2} />
           }
         >
-          {/* La accion, arriba y grande: es a lo que se viene la primera vez. */}
-          <TouchableOpacity onPress={onContribute} activeOpacity={0.85} style={styles.cta}>
-            <Ionicons name="add" size={18} color={COLORS.bg} />
-            <Text style={styles.ctaTitle}>{t('contributeCta')}</Text>
-          </TouchableOpacity>
-
           {inChallenge && (
             <TouchableOpacity onPress={() => router.push('/challenge')} activeOpacity={0.85}>
               <GlassCard style={styles.totalCard}>
@@ -336,12 +314,6 @@ const styles = StyleSheet.create({
   title: { fontSize: 24, fontWeight: '800', color: COLORS.textPrimary },
 
   body: { padding: 12, gap: 10, paddingBottom: 28 },
-
-  cta: {
-    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
-    paddingVertical: 14, borderRadius: 14, backgroundColor: COLORS.purple3,
-  },
-  ctaTitle: { fontSize: 14, fontWeight: '800', color: COLORS.bg },
 
   totalCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   totalLabel: { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.textSecondary },
