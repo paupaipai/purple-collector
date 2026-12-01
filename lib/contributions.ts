@@ -504,3 +504,22 @@ export async function fetchMyPendingContributions(
   }
   return result;
 }
+
+/**
+ * Lados de una card con una imagen de la comunidad en revision, de cualquier
+ * persona (RPC card_pending_sides). No dice de quien es. Sin sesion o ante un
+ * error devuelve vacio: el modal simplemente no muestra el aviso.
+ */
+export async function fetchCardPendingSides(cardId: number): Promise<Set<CardSide>> {
+  const out = new Set<CardSide>();
+  try {
+    const { data, error } = await supabase.rpc('card_pending_sides', { p_card_id: cardId });
+    if (error) return out;
+    for (const row of (data ?? []) as { side: string | null }[]) {
+      out.add(row.side === 'back' ? 'back' : 'front');
+    }
+  } catch {
+    // sin aviso
+  }
+  return out;
+}
