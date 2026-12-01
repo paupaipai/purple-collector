@@ -6,8 +6,10 @@ import {
   COLORS, STATUS_CONFIG, STATUS_LABEL_KEY, LEGACY_TREATMENT_ENABLED,
   CONTRIBUTIONS_ENABLED, LEGACY_BLUR_RADIUS,
 } from '../lib/constants';
+import { CardSide, fetchCardPendingSides } from '../lib/contributions';
 import { useI18n } from '../lib/I18nContext';
 import { getCardBackUrl, getCardImageUrl } from '../lib/supabase';
+import ImageZoomViewer, { ZoomSide } from './ImageZoomViewer';
 import { CardStatus, CardWithStatus } from '../lib/types';
 
 interface CardStatusModalProps {
@@ -40,7 +42,27 @@ export default function CardStatusModal({
 
   // Que lado se ve. Vuelve al frente cada vez que se abre otra card.
   const [showBack, setShowBack] = useState(false);
-  useEffect(() => { setShowBack(false); }, [card?.id]);
+  // Visor ampliado (la lupa). Se cierra al cambiar de card.
+  const [zoomSide, setZoomSide] = useState<ZoomSide | null>(null);
+  useEffect(() => { setShowBack(false); setZoomSide(null); }, [card?.id]);
+
+  // Lados con una imagen en revision, de cualquier persona. Se pide al abrir
+  // cada card; mientras llega no se muestra nada.
+  const [pendingSides, setPendingSides] = useState<Set<CardSide>>(new Set());
+  useEffect(() => {
+    setPendingSides(new Set());
+    if (!CONTRIBUTIONS_ENABLED || card?.id == null) return;
+    let cancelled = false;
+    fetchCardPendingSides(card.id).then(sides => { if (!cancelled) setPendingSides(sides); });
+    return () => { cancelled = true; };
+  }, [card?.id]);
+  const frontPending = pendingSides.has('front');
+  const backPending = pendingSides.has('back');
+  // Con imagen legacy el lado se marca con borde dorado Y el reloj encima (la
+  // legacy es la que se espera reemplazar); con imagen de la comunidad, solo el
+  // borde, para no tapar el aporte de otra persona.
+  const frontPendingClock = frontPending && card?.primary_image_source === 'legacy';
+  const backPendingClock = backPending && card?.back_image_source === 'legacy';
 
   const dupCount = card?.duplicate_count ?? 0;
   const frontUrl = card ? getCardImageUrl(card) : null;
@@ -54,10 +76,16 @@ export default function CardStatusModal({
   // catalogo 100% legacy, mostrar "Legacy" en cada card no distingue nada.
   const imageSource = LEGACY_TREATMENT_ENABLED ? card?.primary_image_source : null;
 
+  // Solo se amplian las imagenes aportadas: las legacy rondan los 160 px y
+  // ampliadas solo se verian pixeladas.
+  const zoomFrontUrl = frontUrl && card?.primary_image_source !== 'legacy' ? frontUrl : null;
+  const zoomBackUrl = backUrl && card?.back_image_source !== 'legacy' ? backUrl : null;
+
   // Card con frente pero sin reverso: el recuadro vacio permite aportarlo. Con
-  // un aporte pendiente se espera a que se resuelva.
+  // un aporte propio pendiente, o un reverso de otra persona ya en revision, se
+  // espera a que se resuelva.
   const canContributeBack =
-    CONTRIBUTIONS_ENABLED && !contributionPending && !!onContributeBack && !!frontUrl && !backUrl;
+    CONTRIBUTIONS_ENABLED && !contributionPending && !backPending && !!onContributeBack && !!frontUrl && !backUrl;
 
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
@@ -75,7 +103,7 @@ export default function CardStatusModal({
                   onPress={() => setShowBack(false)}
                   style={styles.side}
                 >
-                  <View style={[styles.thumbWrap, backUrl && !viewingBack && styles.thumbSelected]}>
+                  <View style={[styles.thumbWrap, frontPending && styles.thumbPending, backUrl && !viewingBack && styles.thumbSelected]}>
                     {frontUrl ? (
                       <Image
                         source={{ uri: frontUrl }}
@@ -86,7 +114,11 @@ export default function CardStatusModal({
                       />
                     ) : (
                       <View style={[styles.thumb, styles.placeholder, { backgroundColor: card.album_color + '33' }]}>
-                        <Text style={styles.memberInitial}>{card.member?.charAt(0) || '?'}</Text>
+                        {frontPending ? (
+                          <PendingInBox label={t('statusPendingReview')} />
+                        ) : (
+                          <Text style={styles.memberInitial}>{card.member?.charAt(0) || '?'}</Text>
+                        )}
                       </View>
                     )}
                     {/* Aportada por la comunidad: se firma con el @ de quien la
@@ -107,8 +139,13 @@ export default function CardStatusModal({
                         </Text>
                       </View>
                     ) : null}
+                    {frontUrl && frontPendingClock && <PendingOverlay label={t('statusPendingReview')} />}
+                    {zoomFrontUrl && (
+                      <ZoomButton label={t('zoomImage')} onPress={() => setZoomSide('front')} />
+                    )}
                   </View>
                   <Text style={styles.sideLabel}>{t('sideFront')}</Text>
+                  {frontPending && <Text style={styles.sidePending}>{t('statusPendingReview')}</Text>}
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -118,16 +155,31 @@ export default function CardStatusModal({
                   style={styles.side}
                 >
                   {backUrl ? (
-                    <View style={[styles.thumbWrap, viewingBack && styles.thumbSelected]}>
+                    <View style={[styles.thumbWrap, backPending && styles.thumbPending, viewingBack && styles.thumbSelected]}>
                       <Image
                         source={{ uri: backUrl }}
                         style={styles.thumb}
                         contentFit="cover"
                         transition={150}
                       />
+                      {card.back_image_source === 'community' && card.back_image_handle ? (
+                        <View style={styles.handleTag} pointerEvents="none">
+                          <Text style={styles.handleTagText} numberOfLines={1}>
+                            @{card.back_image_handle}
+                          </Text>
+                        </View>
+                      ) : null}
+                      {backPendingClock && <PendingOverlay label={t('statusPendingReview')} />}
+                      {zoomBackUrl && (
+                        <ZoomButton label={t('zoomImage')} onPress={() => setZoomSide('back')} />
+                      )}
                     </View>
                   ) : (
-                    <View style={[styles.thumbWrap, styles.emptyBack]}>
+                    <View style={[styles.thumbWrap, styles.emptyBack, backPending && styles.emptyPending]}>
+                      {backPending ? (
+                        <PendingInBox label={t('statusPendingReview')} />
+                      ) : (
+                      <>
                       <Ionicons
                         name={canContributeBack ? 'add' : 'image-outline'}
                         size={22}
@@ -136,9 +188,12 @@ export default function CardStatusModal({
                       <Text style={[styles.emptyBackText, canContributeBack && { color: COLORS.purple3 }]}>
                         {canContributeBack ? t('contributeBackOnly') : t('noBack')}
                       </Text>
+                      </>
+                      )}
                     </View>
                   )}
                   <Text style={styles.sideLabel}>{t('sideBack')}</Text>
+                  {backPending && <Text style={styles.sidePending}>{t('statusPendingReview')}</Text>}
                 </TouchableOpacity>
               </View>
 
@@ -251,19 +306,29 @@ export default function CardStatusModal({
               </View>
 
               {/* Aporte de imagen — FASE D, tras CONTRIBUTIONS_ENABLED */}
+              {/* El boton sigue al lado seleccionado: con el reverso elegido
+                  aporta solo el reverso; si no, frente y luego reverso
+                  opcional. Un reverso ya en revision (de quien sea) espera. */}
               {CONTRIBUTIONS_ENABLED && (contributionPending ? (
                 <View style={styles.contributeRow}>
                   <Ionicons name="time-outline" size={15} color={COLORS.textSecondary} />
                   <Text style={styles.contributePendingText}>{t('contributePending')}</Text>
                 </View>
-              ) : onContribute ? (
+              ) : viewingBack && backPending ? (
+                <View style={styles.contributeRow}>
+                  <Ionicons name="time-outline" size={15} color={COLORS.gold} />
+                  <Text style={styles.contributePendingText}>{t('contributeSideInReview')}</Text>
+                </View>
+              ) : (viewingBack ? onContributeBack : onContribute) ? (
                 <TouchableOpacity
-                  onPress={onContribute}
+                  onPress={viewingBack ? onContributeBack : onContribute}
                   activeOpacity={0.7}
                   style={[styles.contributeRow, styles.contributeBtn]}
                 >
                   <Ionicons name="camera-outline" size={16} color={COLORS.purple3} />
-                  <Text style={styles.contributeText}>{t('contribute')}</Text>
+                  <Text style={styles.contributeText}>
+                    {viewingBack ? t('contributeBackOnly') : t('contribute')}
+                  </Text>
                 </TouchableOpacity>
               ) : null)}
               {/* Reportar — NO va tras CONTRIBUTIONS_ENABLED: recibir un
@@ -294,11 +359,64 @@ export default function CardStatusModal({
           )}
         </TouchableOpacity>
       </TouchableOpacity>
+      <ImageZoomViewer
+        side={zoomSide}
+        frontUrl={zoomFrontUrl}
+        backUrl={zoomBackUrl}
+        frontHandle={card?.primary_image_source === 'community' ? card.primary_image_handle : null}
+        backHandle={card?.back_image_source === 'community' ? card.back_image_handle ?? null : null}
+        onChangeSide={setZoomSide}
+        onClose={() => setZoomSide(null)}
+      />
     </Modal>
   );
 }
 
+/** Lupa en la esquina de la miniatura: abre el visor ampliado. */
+/** Reloj + "En revision" dentro de un recuadro sin imagen. */
+function PendingInBox({ label }: { label: string }) {
+  return (
+    <View style={styles.pendingInBox}>
+      <Ionicons name="time-outline" size={22} color={COLORS.gold} />
+      <Text style={styles.pendingInBoxText}>{label}</Text>
+    </View>
+  );
+}
+
+/** Reloj + "En revision" encima de una imagen legacy, sobre un velo oscuro. */
+function PendingOverlay({ label }: { label: string }) {
+  return (
+    <View style={styles.pendingOverlay} pointerEvents="none">
+      <View style={styles.pendingOverlayInner}>
+        <PendingInBox label={label} />
+      </View>
+    </View>
+  );
+}
+
+function ZoomButton({ label, onPress }: { label: string; onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      onPress={onPress}
+      activeOpacity={0.8}
+      style={styles.zoomBtn}
+      hitSlop={8}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Ionicons name="search" size={14} color="#fff" />
+    </TouchableOpacity>
+  );
+}
+
 const styles = StyleSheet.create({
+  zoomBtn: {
+    position: 'absolute', top: 5, right: 5,
+    width: 26, height: 26, borderRadius: 13,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(22,10,48,0.75)',
+    borderWidth: 1, borderColor: 'rgba(233,213,255,0.35)',
+  },
   backdrop: {
     flex: 1,
     backgroundColor: 'rgba(0,0,0,0.65)',
@@ -334,6 +452,23 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.35)',
   },
   sideLabel: { marginTop: 5, fontSize: 10, fontWeight: '700', color: COLORS.textMuted },
+  sidePending: { marginTop: 2, fontSize: 10, fontWeight: '800', color: COLORS.gold },
+  // Antes que thumbSelected en el array: si el lado elegido esta en revision,
+  // manda el lila (la seleccion decide que se aporta y que se reporta) y la
+  // revision la sigue diciendo el texto dorado de abajo.
+  thumbPending: { borderColor: COLORS.gold },
+  pendingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(11,0,36,0.35)',
+  },
+  pendingOverlayInner: {
+    paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10,
+    backgroundColor: 'rgba(11,0,36,0.75)',
+  },
+  emptyPending: { borderColor: COLORS.gold + '66', backgroundColor: COLORS.gold + '10' },
+  pendingInBox: { alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6 },
+  pendingInBoxText: { fontSize: 10, fontWeight: '800', color: COLORS.gold, textAlign: 'center' },
   thumb: { width: '100%', height: '100%' },
   contributeRow: {
     flexDirection: 'row', alignItems: 'center', justifyContent: 'center',

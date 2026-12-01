@@ -31,6 +31,7 @@ export interface Challenge {
 }
 
 export interface MyChallengeStats {
+  /** Medios puntos posibles (0,5 por lado). Puede llegar como texto: usar formatPoints. */
   points: number;
   rank: number | null;
   pending_cards: number;
@@ -66,6 +67,33 @@ export async function fetchCurrentChallenge(): Promise<Challenge | null> {
   if (error) throw error;
   const row = Array.isArray(data) ? data[0] : data;
   return (row as Challenge) ?? null;
+}
+
+export type ImageChallengeState =
+  'scoring' | 'pending' | 'rejected' | 'taken_down' | 'replaced' | 'not_eligible' | 'voided';
+
+export type MyImageState = { state: ImageChallengeState; points: number; changedAt: string | null };
+
+/**
+ * Estado de cada imagen propia en el concurso vigente (RPC
+ * challenge_my_image_states): si suma 0,5 hoy y, si no, por que. Un fallo
+ * (sin concurso, sin sesion, o la RPC aun no desplegada) devuelve un mapa
+ * vacio: "Mis aportes" sigue funcionando, solo sin el detalle del concurso.
+ */
+export async function fetchMyImageStates(): Promise<Map<number, MyImageState>> {
+  const out = new Map<number, MyImageState>();
+  try {
+    const challenge = await fetchCurrentChallenge();
+    if (!challenge) return out;
+    const { data, error } = await supabase.rpc('challenge_my_image_states', { p_challenge_id: challenge.id });
+    if (error) return out;
+    for (const r of (data ?? []) as any[]) {
+      out.set(Number(r.card_image_id), { state: r.state, points: Number(r.points), changedAt: r.changed_at ?? null });
+    }
+  } catch {
+    // sin detalle del concurso
+  }
+  return out;
 }
 
 /**
@@ -172,3 +200,15 @@ export function formatChallengeDate(iso: string | null, lang: string): string {
 }
 
 export const PRIZE_MEDALS: Record<number, string> = { 1: '🥇', 2: '🥈', 3: '🥉' };
+
+/**
+ * Puntos para mostrar. Desde las reglas v2 cada lado vale 0,5, asi que hay
+ * medios puntos: "3", "1,5" (es) / "1.5" (en). La base devuelve numeric, que
+ * puede llegar como numero o como texto: se normaliza aca.
+ */
+export function formatPoints(value: number | string | null | undefined, lang: string): string {
+  const n = Number(value ?? 0);
+  if (!Number.isFinite(n)) return '0';
+  const text = Number.isInteger(n) ? String(n) : n.toFixed(1);
+  return lang === 'en' ? text : text.replace('.', ',');
+}

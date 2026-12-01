@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { COMMUNITY_REVIEW_BUCKET } from '../lib/constants';
+import { getContributionsSeenAt } from '../lib/contributionsSeen';
+import { ReportReason, ReportStatus } from '../lib/types';
 import { getCardImageUrl, supabase } from '../lib/supabase';
+import { fetchMyImageStates, ImageChallengeState } from '../lib/challenge';
 import { t } from '../lib/i18n';
 import { ImageStatus } from '../lib/types';
 
@@ -29,17 +32,32 @@ export interface MyContribution {
   /** Unico entre las dos tablas: los ids se repiten. */
   key: string;
   kind: ContributionKind;
+  /** id de card_images; null en las propuestas de card nueva. */
+  imageId: number | null;
   status: ImageStatus;
   /** Nombre de la card: el propuesto, o el de la card que ya existia. */
   title: string;
   /** Album y miembro, para ubicarla sin abrir nada. */
   subtitle: string;
   createdAt: string;
+  /** Cuando se aprobo o rechazo; null si sigue en revision. */
+  reviewedAt: string | null;
   /** Firmada si sigue en revision, publica si ya se aprobo. */
   thumbUrl: string | null;
   rejectionReason: string | null;
   /** Para saltar al album cuando ya esta publicada. */
   albumId: number | null;
+  /** Estado en el concurso vigente (solo imagenes); null si no hay concurso. */
+  challengeState: ImageChallengeState | null;
+  /** Puntos que da hoy en el concurso (0 o 0,5). */
+  challengePoints: number;
+  /** Cuando se reemplazo o retiro: cuenta como resultado nuevo. */
+  changedAt: string | null;
+  /** Lado de la card que se aporto (solo imagenes). */
+  side: 'front' | 'back' | null;
+  /** Donde esta el archivo: para borrarlo al cancelar un envio pendiente. */
+  bucketId: string;
+  storagePath: string;
 }
 
 // 10 minutos: lo que dura mirar la lista, sin dejar URLs vivas de mas.
@@ -90,22 +108,23 @@ export function useMyContributions(userId: string | null) {
     // Las dos policies de lectura ("contributor reads own" y "submitter reads
     // own") ya devuelven solo lo propio; el filtro explicito esta para que la
     // consulta diga lo que quiere, no para protegerla.
-    const [images, subs] = await Promise.all([
+    const [images, subs, states] = await Promise.all([
       supabase
         .from('card_images')
-        .select('id, card_id, status, rejection_reason, created_at, bucket_id, storage_path')
+        .select('id, card_id, side, status, rejection_reason, created_at, reviewed_at, bucket_id, storage_path')
         .eq('contributed_by', userId)
         .eq('source_type', 'community')
         .order('created_at', { ascending: false }),
       supabase
         .from('card_submissions')
         .select(`
-          id, status, rejection_reason, created_at, bucket_id, storage_path,
+          id, status, rejection_reason, created_at, reviewed_at, bucket_id, storage_path,
           member, card_name, album_id, created_card_id, album_unlisted, notes,
           albums ( name )
         `)
         .eq('submitted_by', userId)
         .order('created_at', { ascending: false }),
+      fetchMyImageStates(),
     ]);
 
     if (images.error || subs.error) {
@@ -184,16 +203,25 @@ export function useMyContributions(userId: string | null) {
       .filter((row: any) => !publicadaPorPropuesta.has(nombreArchivo(row.storage_path)))
       .map((row: any) => {
       const card = cardById.get(row.card_id);
+      const st = states.get(row.id);
       return {
+        challengeState: st?.state ?? null,
+        challengePoints: st?.points ?? 0,
+        changedAt: st?.changedAt ?? null,
         key: `img-${row.id}`,
         kind: 'image' as const,
+        imageId: row.id as number,
         status: row.status as ImageStatus,
         title: card?.card_name ?? `#${row.card_id}`,
         subtitle: [card?.album_name, card?.member].filter(Boolean).join(' · '),
         createdAt: row.created_at,
+        reviewedAt: row.reviewed_at ?? null,
         thumbUrl: thumbFor(row),
         rejectionReason: row.rejection_reason,
         albumId: card?.album_id ?? null,
+        side: row.side === 'back' ? 'back' as const : row.side === 'front' ? 'front' as const : null,
+        bucketId: row.bucket_id,
+        storagePath: row.storage_path,
       };
     });
 
@@ -210,17 +238,25 @@ export function useMyContributions(userId: string | null) {
         : thumbFor(row);
 
       return {
+        challengeState: null,
+        challengePoints: 0,
+        changedAt: null,
         key: `sub-${row.id}`,
         kind: 'card' as const,
+        imageId: null,
         status: row.status as ImageStatus,
         // Sin album no hay nombre de card: se muestra la descripcion que dio.
         title: row.album_unlisted ? (row.notes ?? '') : row.card_name,
         subtitle: [row.album_unlisted ? t('albumUnlistedTag') : row.albums?.name, row.member]
           .filter(Boolean).join(' · '),
         createdAt: row.created_at,
+        reviewedAt: row.reviewed_at ?? null,
         thumbUrl: thumb,
         rejectionReason: row.rejection_reason,
         albumId: row.album_id ?? null,
+        side: null,
+        bucketId: row.bucket_id,
+        storagePath: row.storage_path,
       };
     });
 
@@ -252,31 +288,150 @@ export function useMyContributions(userId: string | null) {
 }
 
 /**
- * Cuanto hay esperando revision, para el acceso de admin.
+ * Cancela un envio que sigue en revision: borra la fila y el archivo del bucket
+ * de revision. Las policies solo dejan borrar lo propio y pendiente
+ * ("contributor deletes own pending" / "submitter deletes own pending"), asi
+ * que si mientras tanto se aprobo o rechazo, no se borra nada y devuelve false.
  *
- * `head: true` con `count: 'exact'`: no se bajan las filas, solo se cuentan. La
- * bandeja ya las trae enteras cuando se abre; aca solo hace falta el numero.
+ * El archivo va despues de la fila: si fallara, queda un objeto huerfano en un
+ * bucket privado, que es mucho mejor que una fila pendiente sin imagen.
  */
-export function usePendingModerationCount(isAdmin: boolean) {
-  const [count, setCount] = useState(0);
+export async function cancelContribution(item: MyContribution): Promise<boolean> {
+  if (item.status !== 'pending') return false;
+  const table = item.kind === 'image' ? 'card_images' : 'card_submissions';
+  const id = Number(item.key.split('-')[1]);
+  const { data, error } = await supabase
+    .from(table)
+    .delete()
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('id');
+  if (error || !data || data.length === 0) return false;
+  if (item.bucketId === COMMUNITY_REVIEW_BUCKET && item.storagePath) {
+    await supabase.storage.from(COMMUNITY_REVIEW_BUCKET).remove([item.storagePath]);
+  }
+  return true;
+}
 
-  const fetchCount = useCallback(async () => {
-    if (!isAdmin) {
-      setCount(0);
+/**
+ * Resultados nuevos (aprobados o rechazados desde la ultima visita a "Mis
+ * aportes") y cuantos siguen en revision. Para el globito de la pestaña Aportes.
+ *
+ * Solo cuenta (`head: true`), no baja filas: el globito no necesita la lista.
+ *
+ * Las propuestas APROBADAS no se cuentan aparte: aprobar una crea su fila en
+ * card_images (approved, con reviewed_at), que ya entra en el primer conteo.
+ * Contarla tambien en card_submissions la sumaria dos veces.
+ */
+export function useContributionsSummary(userId: string | null) {
+  const [newCount, setNewCount] = useState(0);
+  const [pendingCount, setPendingCount] = useState(0);
+
+  const fetchSummary = useCallback(async () => {
+    if (!userId) {
+      setNewCount(0);
+      setPendingCount(0);
       return;
     }
-    const [images, subs, reports] = await Promise.all([
+    const seenAt = await getContributionsSeenAt(userId);
+
+    let images = supabase.from('card_images').select('id', { count: 'exact', head: true })
+      .eq('contributed_by', userId).eq('source_type', 'community')
+      .in('status', ['approved', 'rejected']);
+    let subs = supabase.from('card_submissions').select('id', { count: 'exact', head: true })
+      .eq('submitted_by', userId).eq('status', 'rejected');
+    if (seenAt) {
+      images = images.gt('reviewed_at', seenAt);
+      subs = subs.gt('reviewed_at', seenAt);
+    }
+
+    const [newImages, newSubs, pendImages, pendSubs, reports, states] = await Promise.all([
+      images,
+      subs,
       supabase.from('card_images').select('id', { count: 'exact', head: true })
-        .eq('status', 'pending').eq('source_type', 'community'),
+        .eq('contributed_by', userId).eq('source_type', 'community').eq('status', 'pending'),
       supabase.from('card_submissions').select('id', { count: 'exact', head: true })
-        .eq('status', 'pending'),
-      supabase.from('image_reports').select('id', { count: 'exact', head: true })
-        .eq('status', 'open'),
+        .eq('submitted_by', userId).eq('status', 'pending'),
+      // Pocos por persona: se traen y se cuentan aca.
+      fetchMyReports(userId),
+      fetchMyImageStates(),
     ]);
-    setCount((images.count ?? 0) + (subs.count ?? 0) + (reports.count ?? 0));
-  }, [isAdmin]);
+    // Reemplazos por calidad: no cambian reviewed_at de la imagen propia, asi
+    // que se cuentan aparte. (Los retiros si lo cambian y ya entran arriba.)
+    const newReplaced = [...states.values()].filter(s =>
+      s.state === 'replaced' && !!s.changedAt && (!seenAt || s.changedAt > seenAt)).length;
+    const newReports = reports.filter(r =>
+      r.status !== 'open' && !!r.resolvedAt && (!seenAt || r.resolvedAt > seenAt)).length;
 
-  useEffect(() => { fetchCount(); }, [fetchCount]);
+    // Ante un error se deja lo que habia: mejor eso que un contador en 0 falso.
+    if (!newImages.error && !newSubs.error) {
+      setNewCount((newImages.count ?? 0) + (newSubs.count ?? 0) + newReports + newReplaced);
+    }
+    if (!pendImages.error && !pendSubs.error) {
+      setPendingCount((pendImages.count ?? 0) + (pendSubs.count ?? 0));
+    }
+  }, [userId]);
 
-  return { count, refetch: fetchCount };
+  useEffect(() => { fetchSummary(); }, [fetchSummary]);
+
+  return { newCount, pendingCount, refetch: fetchSummary };
+}
+
+/** Un reporte que hizo esta persona, con lo minimo para ubicarlo. */
+export interface MyReport {
+  id: number;
+  status: ReportStatus;
+  reason: ReportReason;
+  createdAt: string;
+  resolvedAt: string | null;
+  cardName: string | null;
+  subtitle: string;
+  albumId: number | null;
+}
+
+/**
+ * Los reportes propios (RPC my_image_reports, SECURITY DEFINER: la imagen
+ * retirada ya no es legible por quien reporto, y aun asi hay que decirle de que
+ * card era). Si la funcion falla o no existe, la lista queda vacia y la seccion
+ * no se muestra: nunca rompe la pantalla de aportes.
+ */
+export async function fetchMyReports(userId: string | null): Promise<MyReport[]> {
+  if (!userId) return [];
+  const { data, error } = await supabase.rpc('my_image_reports');
+  if (error || !Array.isArray(data)) return [];
+  return data.map((r: any) => ({
+    id: r.id,
+    status: r.status as ReportStatus,
+    reason: r.reason as ReportReason,
+    createdAt: r.created_at,
+    resolvedAt: r.resolved_at ?? null,
+    cardName: r.card_name ?? null,
+    subtitle: [r.album_name, r.member].filter(Boolean).join(' · '),
+    albumId: r.album_id ?? null,
+  }));
+}
+
+export function useMyReports(userId: string | null) {
+  const [reports, setReports] = useState<MyReport[]>([]);
+  const load = useCallback(async () => {
+    setReports(await fetchMyReports(userId));
+  }, [userId]);
+  useEffect(() => { load(); }, [load]);
+  return { reports, refetch: load };
+}
+
+/**
+ * Ids de las imagenes propias con un reporte abierto (RPC my_reported_images).
+ * Solo eso: ni quien reporto ni el motivo. Si falla, conjunto vacio.
+ */
+export function useMyReportedImages(userId: string | null) {
+  const [ids, setIds] = useState<Set<number>>(new Set());
+  const load = useCallback(async () => {
+    if (!userId) { setIds(new Set()); return; }
+    const { data, error } = await supabase.rpc('my_reported_images');
+    if (error || !Array.isArray(data)) return;
+    setIds(new Set(data.map((r: any) => r.card_image_id as number)));
+  }, [userId]);
+  useEffect(() => { load(); }, [load]);
+  return { reportedIds: ids, refetch: load };
 }
