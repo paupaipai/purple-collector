@@ -1,7 +1,7 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   RefreshControl,
@@ -113,7 +113,14 @@ export default function MyContributionsScreen() {
   // Volver de la bandeja de moderacion es justo cuando esta lista cambia: lo
   // que estaba "en revision" pasa a aprobado o rechazado. Sin esto se quedaba
   // con lo que hubiera al montar la tab, que es la primera vez que entras.
+  // El primer foco llega justo despues de montar, cuando los hooks ya estan
+  // pidiendo todo: repetirlo duplicaba cada consulta al abrir la pestaña.
+  const focusedOnce = useRef(false);
   useFocusEffect(useCallback(() => {
+    if (!focusedOnce.current) {
+      focusedOnce.current = true;
+      return;
+    }
     silentRefetch();
     refetchReports();
     refetchReported();

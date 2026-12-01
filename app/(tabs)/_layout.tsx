@@ -30,6 +30,9 @@ export default function TabsLayout() {
   // entonces la pantalla ya marco la visita, asi que vuelve a 0.
   const { newCount, refetch } = useContributionsSummary(CONTRIBUTIONS_ENABLED ? userId : null);
   const [activeTab, setActiveTab] = useState<string>('index');
+  // Copia sincrona de activeTab para el listener: el estado solo cambia en el
+  // render siguiente, y un evento que llegara antes leeria el valor viejo.
+  const activeTabRef = useRef('index');
   const lastRefresh = useRef(0);
 
   const refreshBadge = (force = false) => {
@@ -56,9 +59,11 @@ export default function TabsLayout() {
         state: (e: any) => {
           const st = e.data?.state;
           const name = st?.routes?.[st.index]?.name as string | undefined;
-          if (!name || name === activeTab) return;
+          const prev = activeTabRef.current;
+          if (!name || name === prev) return;
+          activeTabRef.current = name;
           // Salir de Aportes siempre recalcula: es cuando el contador baja.
-          refreshBadge(activeTab === 'contributions');
+          refreshBadge(prev === 'contributions');
           setActiveTab(name);
         },
       }}
