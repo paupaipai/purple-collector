@@ -58,6 +58,11 @@ export default function CardStatusModal({
   }, [card?.id]);
   const frontPending = pendingSides.has('front');
   const backPending = pendingSides.has('back');
+  // Con imagen legacy el lado se marca con borde dorado Y el reloj encima (la
+  // legacy es la que se espera reemplazar); con imagen de la comunidad, solo el
+  // borde, para no tapar el aporte de otra persona.
+  const frontPendingClock = frontPending && card?.primary_image_source === 'legacy';
+  const backPendingClock = backPending && card?.back_image_source === 'legacy';
 
   const dupCount = card?.duplicate_count ?? 0;
   const frontUrl = card ? getCardImageUrl(card) : null;
@@ -98,7 +103,7 @@ export default function CardStatusModal({
                   onPress={() => setShowBack(false)}
                   style={styles.side}
                 >
-                  <View style={[styles.thumbWrap, backUrl && !viewingBack && styles.thumbSelected]}>
+                  <View style={[styles.thumbWrap, frontPending && styles.thumbPending, backUrl && !viewingBack && styles.thumbSelected]}>
                     {frontUrl ? (
                       <Image
                         source={{ uri: frontUrl }}
@@ -134,6 +139,7 @@ export default function CardStatusModal({
                         </Text>
                       </View>
                     ) : null}
+                    {frontUrl && frontPendingClock && <PendingOverlay label={t('statusPendingReview')} />}
                     {zoomFrontUrl && (
                       <ZoomButton label={t('zoomImage')} onPress={() => setZoomSide('front')} />
                     )}
@@ -149,7 +155,7 @@ export default function CardStatusModal({
                   style={styles.side}
                 >
                   {backUrl ? (
-                    <View style={[styles.thumbWrap, viewingBack && styles.thumbSelected]}>
+                    <View style={[styles.thumbWrap, backPending && styles.thumbPending, viewingBack && styles.thumbSelected]}>
                       <Image
                         source={{ uri: backUrl }}
                         style={styles.thumb}
@@ -163,6 +169,7 @@ export default function CardStatusModal({
                           </Text>
                         </View>
                       ) : null}
+                      {backPendingClock && <PendingOverlay label={t('statusPendingReview')} />}
                       {zoomBackUrl && (
                         <ZoomButton label={t('zoomImage')} onPress={() => setZoomSide('back')} />
                       )}
@@ -299,19 +306,29 @@ export default function CardStatusModal({
               </View>
 
               {/* Aporte de imagen — FASE D, tras CONTRIBUTIONS_ENABLED */}
+              {/* El boton sigue al lado seleccionado: con el reverso elegido
+                  aporta solo el reverso; si no, frente y luego reverso
+                  opcional. Un reverso ya en revision (de quien sea) espera. */}
               {CONTRIBUTIONS_ENABLED && (contributionPending ? (
                 <View style={styles.contributeRow}>
                   <Ionicons name="time-outline" size={15} color={COLORS.textSecondary} />
                   <Text style={styles.contributePendingText}>{t('contributePending')}</Text>
                 </View>
-              ) : onContribute ? (
+              ) : viewingBack && backPending ? (
+                <View style={styles.contributeRow}>
+                  <Ionicons name="time-outline" size={15} color={COLORS.gold} />
+                  <Text style={styles.contributePendingText}>{t('contributeSideInReview')}</Text>
+                </View>
+              ) : (viewingBack ? onContributeBack : onContribute) ? (
                 <TouchableOpacity
-                  onPress={onContribute}
+                  onPress={viewingBack ? onContributeBack : onContribute}
                   activeOpacity={0.7}
                   style={[styles.contributeRow, styles.contributeBtn]}
                 >
                   <Ionicons name="camera-outline" size={16} color={COLORS.purple3} />
-                  <Text style={styles.contributeText}>{t('contribute')}</Text>
+                  <Text style={styles.contributeText}>
+                    {viewingBack ? t('contributeBackOnly') : t('contribute')}
+                  </Text>
                 </TouchableOpacity>
               ) : null)}
               {/* Reportar — NO va tras CONTRIBUTIONS_ENABLED: recibir un
@@ -362,6 +379,17 @@ function PendingInBox({ label }: { label: string }) {
     <View style={styles.pendingInBox}>
       <Ionicons name="time-outline" size={22} color={COLORS.gold} />
       <Text style={styles.pendingInBoxText}>{label}</Text>
+    </View>
+  );
+}
+
+/** Reloj + "En revision" encima de una imagen legacy, sobre un velo oscuro. */
+function PendingOverlay({ label }: { label: string }) {
+  return (
+    <View style={styles.pendingOverlay} pointerEvents="none">
+      <View style={styles.pendingOverlayInner}>
+        <PendingInBox label={label} />
+      </View>
     </View>
   );
 }
@@ -425,6 +453,19 @@ const styles = StyleSheet.create({
   },
   sideLabel: { marginTop: 5, fontSize: 10, fontWeight: '700', color: COLORS.textMuted },
   sidePending: { marginTop: 2, fontSize: 10, fontWeight: '800', color: COLORS.gold },
+  // Antes que thumbSelected en el array: si el lado elegido esta en revision,
+  // manda el lila (la seleccion decide que se aporta y que se reporta) y la
+  // revision la sigue diciendo el texto dorado de abajo.
+  thumbPending: { borderColor: COLORS.gold },
+  pendingOverlay: {
+    ...StyleSheet.absoluteFillObject,
+    alignItems: 'center', justifyContent: 'center',
+    backgroundColor: 'rgba(11,0,36,0.35)',
+  },
+  pendingOverlayInner: {
+    paddingVertical: 8, paddingHorizontal: 6, borderRadius: 10,
+    backgroundColor: 'rgba(11,0,36,0.75)',
+  },
   emptyPending: { borderColor: COLORS.gold + '66', backgroundColor: COLORS.gold + '10' },
   pendingInBox: { alignItems: 'center', justifyContent: 'center', gap: 6, paddingHorizontal: 6 },
   pendingInBoxText: { fontSize: 10, fontWeight: '800', color: COLORS.gold, textAlign: 'center' },
