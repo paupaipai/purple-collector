@@ -89,8 +89,8 @@ export default function MyContributionsScreen() {
   const { reportedIds, refetch: refetchReported } = useMyReportedImages(userId);
 
   // Visita anterior: lo revisado despues de esa marca se resalta como "Nuevo".
-  // Se lee al entrar y enseguida se marca esta visita, asi que el contador del
-  // perfil vuelve a 0 pero los resaltados se mantienen mientras se mira.
+  // Se lee al entrar y enseguida se marca esta visita, asi que el globito de la
+  // pestaña vuelve a 0 pero los resaltados se mantienen mientras se mira.
   // undefined = todavia leyendo; null = nunca entro (todo resuelto es nuevo).
   const [prevSeenAt, setPrevSeenAt] = useState<string | null | undefined>(undefined);
   useFocusEffect(useCallback(() => {

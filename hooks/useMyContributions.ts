@@ -315,9 +315,9 @@ export async function cancelContribution(item: MyContribution): Promise<boolean>
 
 /**
  * Resultados nuevos (aprobados o rechazados desde la ultima visita a "Mis
- * aportes") y cuantos siguen en revision. Para la fila del perfil.
+ * aportes") y cuantos siguen en revision. Para el globito de la pestaña Aportes.
  *
- * Solo cuenta (`head: true`), no baja filas: el perfil no necesita la lista.
+ * Solo cuenta (`head: true`), no baja filas: el globito no necesita la lista.
  *
  * Las propuestas APROBADAS no se cuentan aparte: aprobar una crea su fila en
  * card_images (approved, con reviewed_at), que ya entra en el primer conteo.

@@ -3,7 +3,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 /**
  * Cuando miro esta persona por ultima vez "Mis aportes", en este dispositivo.
  *
- * Sirve para el contador del perfil ("2 nuevos"): un resultado es nuevo si se
+ * Sirve para el globito de la pestaña Aportes: un resultado es nuevo si se
  * reviso (reviewed_at) despues de esta marca. Vive en el dispositivo y no en la
  * base porque es una comodidad, no un dato: si se pierde, lo peor que pasa es
  * que el contador vuelve a contar resultados ya vistos una vez.
