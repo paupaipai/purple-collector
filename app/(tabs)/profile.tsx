@@ -1,5 +1,6 @@
 import { FontAwesome, Ionicons } from '@expo/vector-icons';
 import * as Application from 'expo-application';
+import Constants from 'expo-constants';
 import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -530,10 +531,14 @@ export default function ProfileScreen() {
           <Text style={styles.privacyLinkText}>{t('privacyPolicy')}</Text>
         </TouchableOpacity>
 
+        {/* Nativa: version y build del binario instalado. Web: no hay binario,
+            asi que se usa la version de app.json con la que se compilo. */}
         <Text style={styles.versionText}>
           {Application.nativeApplicationVersion
             ? `v${Application.nativeApplicationVersion} (${Application.nativeBuildVersion})`
-            : ''}
+            : Constants.expoConfig?.version
+              ? `v${Constants.expoConfig.version} · web`
+              : ''}
         </Text>
       </ScrollView>
 
