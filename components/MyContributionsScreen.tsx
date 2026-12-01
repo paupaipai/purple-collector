@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
-import ContributionStatusPill from './ContributionStatusPill';
+import ContributionStatusPill, { ContributionPointsPill } from './ContributionStatusPill';
 import ErrorView from './ErrorView';
 import GalaxyBackground from './GalaxyBackground';
 import GlassCard from './GlassCard';
@@ -27,6 +27,7 @@ import {
   useMyReports,
 } from '../hooks/useMyContributions';
 import { CARD_SUBMISSIONS_ENABLED, COLORS } from '../lib/constants';
+import { formatPoints } from '../lib/challenge';
 import { useDialog } from '../lib/DialogContext';
 import { getContributionsSeenAt, markContributionsSeen } from '../lib/contributionsSeen';
 import { useI18n } from '../lib/I18nContext';
@@ -79,7 +80,7 @@ const FILTERS: { id: Filter; key: string }[] = [
 
 export default function MyContributionsScreen() {
   const router = useRouter();
-  const { t } = useI18n();
+  const { t, lang } = useI18n();
   const { alert } = useDialog();
   const { userId } = useAuth();
   const [filter, setFilter] = useState<Filter>('all');
@@ -148,6 +149,12 @@ export default function MyContributionsScreen() {
     ]);
   };
 
+  // Total del concurso vigente: suma de los 0,5 de cada lado que sigue vigente.
+  // Solo si hay estado del concurso (no hay concurso o la cuenta no participa
+  // -> no se muestra).
+  const inChallenge = items.some(i => i.challengeState != null);
+  const totalPoints = items.reduce((sum, i) => sum + i.challengePoints, 0);
+
   const visible = filter === 'all' ? items : items.filter(i => i.status === filter);
 
   return (
@@ -169,6 +176,17 @@ export default function MyContributionsScreen() {
             <Ionicons name="add" size={18} color={COLORS.bg} />
             <Text style={styles.ctaTitle}>{t('contributeCta')}</Text>
           </TouchableOpacity>
+
+          {inChallenge && (
+            <TouchableOpacity onPress={() => router.push('/challenge')} activeOpacity={0.85}>
+              <GlassCard style={styles.totalCard}>
+                <Ionicons name="trophy-outline" size={20} color={COLORS.purple3} />
+                <Text style={styles.totalLabel}>{t('contributionPointsEarned')}</Text>
+                <Text style={styles.totalValue}>{formatPoints(totalPoints, lang)}</Text>
+                <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
+              </GlassCard>
+            </TouchableOpacity>
+          )}
 
           {/* Filtros por estado. Los reportes solo salen en "Todos". */}
           <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
@@ -245,6 +263,7 @@ export default function MyContributionsScreen() {
 
                         <View style={styles.statusRow}>
                           <ContributionStatusPill item={item} />
+                          <ContributionPointsPill item={item} />
                           {isNew(item) && (
                             <View style={styles.newTag}>
                               <Text style={styles.newTagText}>{t('contributionNew')}</Text>
@@ -256,10 +275,6 @@ export default function MyContributionsScreen() {
                           )}
                         </View>
 
-                        {/* Lo que suma hoy en el concurso: 0,5 por lado vigente. */}
-                        {item.challengeState === 'scoring' && (
-                          <Text style={styles.scoring}>{t('contributionScoring')}</Text>
-                        )}
                       </View>
 
                       <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
@@ -328,6 +343,9 @@ const styles = StyleSheet.create({
   },
   ctaTitle: { fontSize: 14, fontWeight: '800', color: COLORS.bg },
 
+  totalCard: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  totalLabel: { flex: 1, fontSize: 13, fontWeight: '700', color: COLORS.textSecondary },
+  totalValue: { fontSize: 20, fontWeight: '900', color: COLORS.purple3 },
   filters: { gap: 6, paddingVertical: 2 },
   chip: {
     paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9,
@@ -367,9 +385,8 @@ const styles = StyleSheet.create({
   itemTitle: { fontSize: 13, fontWeight: '800', color: COLORS.textPrimary },
   itemSub: { fontSize: 11, color: COLORS.textSecondary, marginTop: 1 },
   kind: { fontSize: 9, color: COLORS.textMuted, marginTop: 3, letterSpacing: 0.3 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginTop: 6 },
   statusText: { fontSize: 11, fontWeight: '800' },
-  scoring: { fontSize: 11, fontWeight: '800', color: COLORS.purple3, marginTop: 3 },
   reportedRow: {
     flexDirection: 'row', alignItems: 'center', gap: 5,
     marginTop: 9, marginLeft: 57,

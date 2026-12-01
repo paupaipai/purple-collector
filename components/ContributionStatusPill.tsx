@@ -1,6 +1,7 @@
 import { StyleSheet, Text, View } from 'react-native';
 
 import { MyContribution } from '../hooks/useMyContributions';
+import { formatPoints } from '../lib/challenge';
 import { COLORS } from '../lib/constants';
 import { useI18n } from '../lib/I18nContext';
 
@@ -26,6 +27,27 @@ export default function ContributionStatusPill({ item }: { item: MyContribution 
   return (
     <View style={[styles.pill, { backgroundColor: color + '2E' }]}>
       <Text style={[styles.text, { color }]} numberOfLines={1}>{t(key as any)}</Text>
+    </View>
+  );
+}
+
+/**
+ * Puntos que gana hoy una photocard aprobada en el concurso vigente: +0,5 si
+ * su lado sigue vigente, 0 si se reemplazo, se anulo o no entra al concurso.
+ * Nada si no esta aprobada o no hay concurso (sin estado del concurso).
+ */
+export function ContributionPointsPill({ item }: { item: MyContribution }) {
+  const { t, lang } = useI18n();
+  if (item.status !== 'approved' || item.challengeState == null) return null;
+  const earned = item.challengePoints > 0;
+  const color = earned ? COLORS.purple3 : COLORS.textMuted;
+  return (
+    <View style={[styles.pill, { backgroundColor: color + '2E' }]}>
+      <Text style={[styles.text, { color }]} numberOfLines={1}>
+        {earned
+          ? t('contributionPoints', { n: formatPoints(item.challengePoints, lang) })
+          : t('contributionPointsZero')}
+      </Text>
     </View>
   );
 }

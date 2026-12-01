@@ -23,6 +23,7 @@ import { cancelContribution, useMyContributions, useMyReportedImages } from '../
 import { COLORS } from '../../lib/constants';
 import { useDialog } from '../../lib/DialogContext';
 import { useI18n } from '../../lib/I18nContext';
+import { formatPoints } from '../../lib/challenge';
 import { goBack } from '../../lib/navigation';
 import { rejectionReasonKey } from '../../lib/submissions';
 
@@ -116,8 +117,16 @@ export default function ContributionDetail() {
                 <Text style={styles.sentLabel}>{sentLabel}</Text>
                 <View style={styles.pillWrap}><ContributionStatusPill item={item} /></View>
 
-                {item.challengeState === 'scoring' && (
-                  <Text style={styles.scoring}>{t('contributionScoring')}</Text>
+                {/* Puntos de esta photocard en el concurso: +0,5 por lado vigente. */}
+                {item.status === 'approved' && item.challengeState != null && (
+                  <View style={styles.pointsBox}>
+                    <Text style={[styles.pointsValue, item.challengePoints <= 0 && { color: COLORS.textMuted }]}>
+                      {item.challengePoints > 0
+                        ? `+${formatPoints(item.challengePoints, lang)}`
+                        : '0'}
+                    </Text>
+                    <Text style={styles.pointsLabel}>{t('contributionPointsEarned')}</Text>
+                  </View>
                 )}
               </GlassCard>
 
@@ -198,7 +207,12 @@ const styles = StyleSheet.create({
   imageEmpty: { alignItems: 'center', justifyContent: 'center' },
   sentLabel: { fontSize: 13, fontWeight: '800', color: COLORS.textPrimary, textAlign: 'center', marginTop: 14 },
   pillWrap: { alignItems: 'center', marginTop: 10 },
-  scoring: { fontSize: 12, fontWeight: '800', color: COLORS.purple3, textAlign: 'center', marginTop: 8 },
+  pointsBox: {
+    alignItems: 'center', marginTop: 14, paddingVertical: 10, borderRadius: 12,
+    backgroundColor: 'rgba(192,132,252,0.12)',
+  },
+  pointsValue: { fontSize: 24, fontWeight: '900', color: COLORS.purple3 },
+  pointsLabel: { fontSize: 11, fontWeight: '700', color: COLORS.textSecondary, marginTop: 2 },
   meta: { fontSize: 12, color: COLORS.textSecondary, marginLeft: 4 },
   noteRow: { flexDirection: 'row', gap: 6, alignItems: 'flex-start' },
   note: { flex: 1, fontSize: 12, lineHeight: 17, fontStyle: 'italic', color: COLORS.textSecondary, marginLeft: 4 },
