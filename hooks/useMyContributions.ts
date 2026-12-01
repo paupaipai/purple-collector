@@ -53,6 +53,11 @@ export interface MyContribution {
   challengePoints: number;
   /** Cuando se reemplazo o retiro: cuenta como resultado nuevo. */
   changedAt: string | null;
+  /** Lado de la card que se aporto (solo imagenes). */
+  side: 'front' | 'back' | null;
+  /** Donde esta el archivo: para borrarlo al cancelar un envio pendiente. */
+  bucketId: string;
+  storagePath: string;
 }
 
 // 10 minutos: lo que dura mirar la lista, sin dejar URLs vivas de mas.
@@ -106,7 +111,7 @@ export function useMyContributions(userId: string | null) {
     const [images, subs, states] = await Promise.all([
       supabase
         .from('card_images')
-        .select('id, card_id, status, rejection_reason, created_at, reviewed_at, bucket_id, storage_path')
+        .select('id, card_id, side, status, rejection_reason, created_at, reviewed_at, bucket_id, storage_path')
         .eq('contributed_by', userId)
         .eq('source_type', 'community')
         .order('created_at', { ascending: false }),
@@ -214,6 +219,9 @@ export function useMyContributions(userId: string | null) {
         thumbUrl: thumbFor(row),
         rejectionReason: row.rejection_reason,
         albumId: card?.album_id ?? null,
+        side: row.side === 'back' ? 'back' as const : row.side === 'front' ? 'front' as const : null,
+        bucketId: row.bucket_id,
+        storagePath: row.storage_path,
       };
     });
 
@@ -246,6 +254,9 @@ export function useMyContributions(userId: string | null) {
         thumbUrl: thumb,
         rejectionReason: row.rejection_reason,
         albumId: row.album_id ?? null,
+        side: null,
+        bucketId: row.bucket_id,
+        storagePath: row.storage_path,
       };
     });
 
@@ -274,6 +285,32 @@ export function useMyContributions(userId: string | null) {
     refetch: refetchNow,
     silentRefetch: refetchSilently,
   };
+}
+
+/**
+ * Cancela un envio que sigue en revision: borra la fila y el archivo del bucket
+ * de revision. Las policies solo dejan borrar lo propio y pendiente
+ * ("contributor deletes own pending" / "submitter deletes own pending"), asi
+ * que si mientras tanto se aprobo o rechazo, no se borra nada y devuelve false.
+ *
+ * El archivo va despues de la fila: si fallara, queda un objeto huerfano en un
+ * bucket privado, que es mucho mejor que una fila pendiente sin imagen.
+ */
+export async function cancelContribution(item: MyContribution): Promise<boolean> {
+  if (item.status !== 'pending') return false;
+  const table = item.kind === 'image' ? 'card_images' : 'card_submissions';
+  const id = Number(item.key.split('-')[1]);
+  const { data, error } = await supabase
+    .from(table)
+    .delete()
+    .eq('id', id)
+    .eq('status', 'pending')
+    .select('id');
+  if (error || !data || data.length === 0) return false;
+  if (item.bucketId === COMMUNITY_REVIEW_BUCKET && item.storagePath) {
+    await supabase.storage.from(COMMUNITY_REVIEW_BUCKET).remove([item.storagePath]);
+  }
+  return true;
 }
 
 /**

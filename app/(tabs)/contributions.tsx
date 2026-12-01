@@ -1,6 +1,6 @@
 import MyContributionsScreen from '../../components/MyContributionsScreen';
 
-/** Pestaña "Aportes": oculta mientras CARD_SUBMISSIONS_ENABLED este apagado. */
+/** Pestaña "Aportes": visible mientras CONTRIBUTIONS_ENABLED este encendido. */
 export default function ContributionsTab() {
-  return <MyContributionsScreen variant="tab" />;
+  return <MyContributionsScreen />;
 }

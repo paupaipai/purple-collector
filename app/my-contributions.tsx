@@ -1,6 +1,10 @@
-import MyContributionsScreen from '../components/MyContributionsScreen';
+import { Redirect } from 'expo-router';
 
-/** "Mis aportes" desde el perfil, con boton atras. */
+/**
+ * Ruta vieja de "Mis aportes". Ahora vive en la pestaña Aportes, pero esta
+ * ruta se mantiene porque los push ya enviados (y moderate-card-image) llevan
+ * a "/my-contributions".
+ */
 export default function MyContributionsRoute() {
-  return <MyContributionsScreen variant="stack" />;
+  return <Redirect href="/contributions" />;
 }

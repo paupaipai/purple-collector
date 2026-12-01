@@ -13,10 +13,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import ContributionStatusPill from './ContributionStatusPill';
 import ErrorView from './ErrorView';
 import GalaxyBackground from './GalaxyBackground';
 import GlassCard from './GlassCard';
-import ScreenHeader from './ScreenHeader';
 import { useAuth } from '../hooks/useAuth';
 import {
   MyContribution,
@@ -27,17 +27,16 @@ import {
   useMyReports,
 } from '../hooks/useMyContributions';
 import { CARD_SUBMISSIONS_ENABLED, COLORS } from '../lib/constants';
+import { useDialog } from '../lib/DialogContext';
 import { getContributionsSeenAt, markContributionsSeen } from '../lib/contributionsSeen';
-import { rejectionReasonKey } from '../lib/submissions';
 import { useI18n } from '../lib/I18nContext';
 import { ImageStatus, ReportReason, ReportStatus } from '../lib/types';
 
 /**
  * Mis aportes: donde vive lo que esta persona ha aportado.
  *
- * Se monta en dos sitios: como pestaña (`app/(tabs)/contributions.tsx`, oculta
- * mientras CARD_SUBMISSIONS_ENABLED este apagado) y como pantalla con boton
- * atras desde el perfil (`app/my-contributions.tsx`).
+ * Es la pestaña Aportes (`app/(tabs)/contributions.tsx`). La ruta vieja
+ * `/my-contributions` redirige aca.
  *
  * POR QUE ES UN TAB Y NO UN BOTON
  *
@@ -50,24 +49,6 @@ import { ImageStatus, ReportReason, ReportStatus } from '../lib/types';
  * no aporta dos veces. Aportar es la accion de arriba; saber en que quedo es la
  * razon de volver.
  */
-
-const STATUS_STYLE: Record<ImageStatus, { color: string; icon: any; key: string }> = {
-  pending:  { color: COLORS.gold,  icon: 'time-outline',            key: 'statusPendingReview' },
-  approved: { color: COLORS.green, icon: 'checkmark-circle-outline', key: 'statusApproved' },
-  rejected: { color: COLORS.pink,  icon: 'close-circle-outline',     key: 'statusRejected' },
-};
-
-/** Estados que el concurso distingue dentro de "aprobada" o "rechazada". */
-const REPLACED_STYLE = { color: COLORS.purple3, icon: 'swap-horizontal-outline', key: 'statusReplaced' };
-const TAKEN_DOWN_STYLE = { color: COLORS.pink, icon: 'remove-circle-outline', key: 'statusTakenDown' };
-
-/** Por que una imagen no suma (o dejo de sumar). Solo si ya se reviso. */
-const CHALLENGE_NOTE_KEY: Partial<Record<string, string>> = {
-  replaced: 'contributionReplacedNote',
-  taken_down: 'contributionTakenDownNote',
-  voided: 'contributionVoidedNote',
-  not_eligible: 'contributionNotEligibleNote',
-};
 
 /**
  * En que quedo un reporte, dicho para quien lo hizo. "Se mantiene" junta
@@ -87,10 +68,21 @@ const REPORT_REASON_KEY: Partial<Record<ReportReason, string>> = {
   low_quality: 'reportLowQuality',
 };
 
-export default function MyContributionsScreen({ variant = 'tab' }: { variant?: 'tab' | 'stack' }) {
+type Filter = 'all' | ImageStatus;
+
+const FILTERS: { id: Filter; key: string }[] = [
+  { id: 'all',      key: 'contribFilterAll' },
+  { id: 'pending',  key: 'contribFilterPending' },
+  { id: 'approved', key: 'contribFilterApproved' },
+  { id: 'rejected', key: 'contribFilterRejected' },
+];
+
+export default function MyContributionsScreen() {
   const router = useRouter();
   const { t } = useI18n();
+  const { alert } = useDialog();
   const { userId } = useAuth();
+  const [filter, setFilter] = useState<Filter>('all');
   const { items, loading, error, refetch, silentRefetch } = useMyContributions(userId);
   const { handle, refetch: refetchHandle } = useMyHandle(userId);
   const { reports, refetch: refetchReports } = useMyReports(userId);
@@ -142,36 +134,29 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
     && !!r.resolvedAt
     && (prevSeenAt === null || r.resolvedAt > prevSeenAt);
 
-  /**
-   * El motivo, legible. `rejection_reason` guarda el token del enum
-   * ('wrong_card'), util para agrupar pero ilegible para quien aporto; los
-   * retiros que vienen de un reporte escriben una frase libre, y esa se muestra
-   * tal cual.
-   */
-  const reasonText = (reason: string) => {
-    const key = rejectionReasonKey(reason);
-    return key ? t(key as any) : reason;
+  // Aportar imagenes se hace desde la ficha de cada card: el boton explica
+  // eso y lleva al catalogo. Con propuestas de cards nuevas encendidas, abre
+  // directamente ese formulario.
+  const onContribute = () => {
+    if (CARD_SUBMISSIONS_ENABLED) {
+      router.push('/contribute/new-card');
+      return;
+    }
+    alert(t('contributeCtaHowTitle'), t('contributeCtaHowDesc'), [
+      { text: t('cancel'), style: 'cancel' },
+      { text: t('contributeCtaGo'), onPress: () => router.navigate('/') },
+    ]);
   };
 
-  const openContribution = (item: MyContribution) => {
-    // Solo lleva a algun sitio si ya esta publicada: una pendiente todavia no
-    // se ve en el album, y una rechazada no llego a existir.
-    if (item.status === 'approved' && item.albumId != null) {
-      router.push(`/album/${item.albumId}`);
-    }
-  };
+  const visible = filter === 'all' ? items : items.filter(i => i.status === filter);
 
   return (
     <View style={styles.root}>
       <GalaxyBackground />
       <SafeAreaView style={styles.flex} edges={['top']}>
-        {variant === 'stack' ? (
-          <ScreenHeader title={t('myContributionsTitle')} fallback="/profile" />
-        ) : (
-          <View style={styles.header}>
-            <Text style={styles.title}>{t('tabContributions')}</Text>
-          </View>
-        )}
+        <View style={styles.header}>
+          <Text style={styles.title}>{t('myContributionsTitle')}</Text>
+        </View>
 
         <ScrollView
           contentContainerStyle={styles.body}
@@ -180,20 +165,27 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
           }
         >
           {/* La accion, arriba y grande: es a lo que se viene la primera vez. */}
-          {CARD_SUBMISSIONS_ENABLED && (
-            <TouchableOpacity
-              onPress={() => router.push('/contribute/new-card')}
-              activeOpacity={0.85}
-              style={styles.cta}
-            >
-              <Ionicons name="add-circle" size={26} color="#fff" />
-              <View style={styles.flex}>
-                <Text style={styles.ctaTitle}>{t('newCardEntry')}</Text>
-                <Text style={styles.ctaDesc}>{t('newCardEntryDesc')}</Text>
-              </View>
-              <Ionicons name="chevron-forward" size={18} color="rgba(255,255,255,0.7)" />
-            </TouchableOpacity>
-          )}
+          <TouchableOpacity onPress={onContribute} activeOpacity={0.85} style={styles.cta}>
+            <Ionicons name="add" size={18} color={COLORS.bg} />
+            <Text style={styles.ctaTitle}>{t('contributeCta')}</Text>
+          </TouchableOpacity>
+
+          {/* Filtros por estado. Los reportes solo salen en "Todos". */}
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filters}>
+            {FILTERS.map(f => {
+              const active = f.id === filter;
+              return (
+                <TouchableOpacity
+                  key={f.id}
+                  onPress={() => setFilter(f.id)}
+                  activeOpacity={0.8}
+                  style={[styles.chip, active && styles.chipActive]}
+                >
+                  <Text style={[styles.chipText, active && styles.chipTextActive]}>{t(f.key as any)}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
 
           {/* Solo si YA aporto algo: antes de aportar, pedir un handle es
               pedir un dato porque si. */}
@@ -213,8 +205,6 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
             </TouchableOpacity>
           )}
 
-          <Text style={styles.sectionTitle}>{t('myContributions')}</Text>
-
           {loading ? (
             <ActivityIndicator color={COLORS.purple2} style={styles.spinner} />
           ) : error ? (
@@ -225,19 +215,19 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
               <Text style={styles.emptyTitle}>{t('myContributionsEmpty')}</Text>
               <Text style={styles.emptyDesc}>{t('myContributionsEmptyDesc')}</Text>
             </GlassCard>
+          ) : visible.length === 0 ? (
+            <Text style={styles.filterEmpty}>{t('contribFilterEmpty')}</Text>
           ) : (
-            items.map(item => {
-              const status = item.challengeState === 'replaced' ? REPLACED_STYLE
-                : item.challengeState === 'taken_down' ? TAKEN_DOWN_STYLE
-                : STATUS_STYLE[item.status];
-              const noteKey = item.status !== 'pending' && item.challengeState ? CHALLENGE_NOTE_KEY[item.challengeState] : undefined;
-              const openable = item.status === 'approved' && item.albumId != null;
+            visible.map(item => {
+              const sub = [
+                item.subtitle,
+                item.side ? t(item.side === 'back' ? 'sideBack' : 'sideFront') : null,
+              ].filter(Boolean).join(' · ');
               return (
                 <TouchableOpacity
                   key={item.key}
-                  onPress={() => openContribution(item)}
-                  activeOpacity={openable ? 0.8 : 1}
-                  disabled={!openable}
+                  onPress={() => router.push(`/contribution/${item.key}`)}
+                  activeOpacity={0.8}
                 >
                   <GlassCard style={styles.item}>
                     <View style={styles.itemRow}>
@@ -251,25 +241,18 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
 
                       <View style={styles.flex}>
                         <Text style={styles.itemTitle} numberOfLines={2}>{item.title}</Text>
-                        {item.subtitle ? (
-                          <Text style={styles.itemSub} numberOfLines={1}>{item.subtitle}</Text>
-                        ) : null}
-
-                        {/* Que se aporto: una card nueva o una imagen para una
-                            que ya existia. Cambia lo que significa "aprobada". */}
-                        <Text style={styles.kind}>
-                          {t(item.kind === 'card' ? 'contributionKindCard' : 'contributionKindImage')}
-                        </Text>
+                        {sub ? <Text style={styles.itemSub} numberOfLines={1}>{sub}</Text> : null}
 
                         <View style={styles.statusRow}>
-                          <Ionicons name={status.icon} size={13} color={status.color} />
-                          <Text style={[styles.statusText, { color: status.color }]}>
-                            {t(status.key as any)}
-                          </Text>
+                          <ContributionStatusPill item={item} />
                           {isNew(item) && (
                             <View style={styles.newTag}>
                               <Text style={styles.newTagText}>{t('contributionNew')}</Text>
                             </View>
+                          )}
+                          {/* Reportada y en revision: solo un aviso, el detalle lo explica. */}
+                          {item.status === 'approved' && item.imageId != null && reportedIds.has(item.imageId) && (
+                            <Ionicons name="flag-outline" size={13} color={COLORS.gold} />
                           )}
                         </View>
 
@@ -279,30 +262,8 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
                         )}
                       </View>
 
-                      {openable && (
-                        <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
-                      )}
+                      <Ionicons name="chevron-forward" size={16} color={COLORS.textMuted} />
                     </View>
-
-                    {/* Reportada y todavia en revision. No dice quien ni por
-                        que: solo que se esta revisando. Si se retira, el
-                        aporte pasa a rechazado con el motivo. */}
-                    {item.status === 'approved' && item.imageId != null && reportedIds.has(item.imageId) ? (
-                      <View style={styles.reportedRow}>
-                        <Ionicons name="flag-outline" size={12} color={COLORS.gold} />
-                        <Text style={styles.reportedText}>{t('contributionReported')}</Text>
-                      </View>
-                    ) : null}
-
-                    {/* El motivo del rechazo se muestra entero: es lo unico que
-                        permite corregir y volver a intentarlo. */}
-                    {item.status === 'rejected' && item.rejectionReason ? (
-                      <Text style={styles.reason}>{reasonText(item.rejectionReason)}</Text>
-                    ) : null}
-
-                    {/* Por que no suma: reemplazada, retirada, anulada o fuera
-                        del concurso. Se conserva en el historial igual. */}
-                    {noteKey ? <Text style={styles.reason}>{t(noteKey as any)}</Text> : null}
                   </GlassCard>
                 </TouchableOpacity>
               );
@@ -311,7 +272,7 @@ export default function MyContributionsScreen({ variant = 'tab' }: { variant?: '
 
           {/* Mis reportes: solo si hizo alguno. Va aqui y no en otra pantalla
               porque es la misma pregunta -- "mande algo, en que quedo". */}
-          {reports.length > 0 && (
+          {filter === 'all' && reports.length > 0 && (
             <>
               <Text style={styles.sectionTitle}>{t('myReports')}</Text>
               {reports.map(r => {
@@ -362,12 +323,20 @@ const styles = StyleSheet.create({
   body: { padding: 12, gap: 10, paddingBottom: 28 },
 
   cta: {
-    flexDirection: 'row', alignItems: 'center', gap: 12,
-    paddingHorizontal: 16, paddingVertical: 16,
-    borderRadius: 16, backgroundColor: COLORS.purple1,
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6,
+    paddingVertical: 14, borderRadius: 14, backgroundColor: COLORS.purple3,
   },
-  ctaTitle: { fontSize: 14, fontWeight: '800', color: '#fff' },
-  ctaDesc: { fontSize: 11, color: 'rgba(255,255,255,0.75)', marginTop: 2 },
+  ctaTitle: { fontSize: 14, fontWeight: '800', color: COLORS.bg },
+
+  filters: { gap: 6, paddingVertical: 2 },
+  chip: {
+    paddingHorizontal: 12, paddingVertical: 6, borderRadius: 9,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  chipActive: { backgroundColor: COLORS.purple1 },
+  chipText: { fontSize: 12, fontWeight: '700', color: COLORS.textSecondary },
+  chipTextActive: { color: '#fff' },
+  filterEmpty: { fontSize: 12, color: COLORS.textMuted, textAlign: 'center', marginTop: 20 },
 
 
   handleCard: {
@@ -398,7 +367,7 @@ const styles = StyleSheet.create({
   itemTitle: { fontSize: 13, fontWeight: '800', color: COLORS.textPrimary },
   itemSub: { fontSize: 11, color: COLORS.textSecondary, marginTop: 1 },
   kind: { fontSize: 9, color: COLORS.textMuted, marginTop: 3, letterSpacing: 0.3 },
-  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 5 },
+  statusRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 6 },
   statusText: { fontSize: 11, fontWeight: '800' },
   scoring: { fontSize: 11, fontWeight: '800', color: COLORS.purple3, marginTop: 3 },
   reportedRow: {
