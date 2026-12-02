@@ -39,8 +39,11 @@ async function shrink(asset: ImagePickerAsset, crop?: CropRect) {
     width: side,
     height: side,
   };
-  const rendered = await ImageManipulator.manipulate(asset.uri)
-    .crop(rect)
+  // El giro del cropper va antes del recorte (el rect es de la imagen girada).
+  const base = ImageManipulator.manipulate(asset.uri);
+  const { rotation, ...cropRect } = rect as CropRect;
+  const rendered = await (rotation ? base.rotate(rotation) : base)
+    .crop(cropRect)
     .resize({ width: SIZE, height: SIZE })
     .renderAsync();
   return rendered.saveAsync({ compress: QUALITY, format: SaveFormat.JPEG });

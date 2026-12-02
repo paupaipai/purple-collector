@@ -113,6 +113,8 @@ export interface CropRect {
   originY: number;
   width: number;
   height: number;
+  /** Giro horario (0/90/180/270) que va ANTES del recorte; el rect es de la imagen girada. */
+  rotation?: number;
 }
 
 /**
@@ -156,7 +158,11 @@ export async function normalizeToPhotocard(
   }
 
   const cropW = rect.width;
-  const context = ImageManipulator.manipulate(asset.uri).crop(rect);
+  // El giro primero: el rect del cropper esta en pixeles de la imagen girada.
+  const base = ImageManipulator.manipulate(asset.uri);
+  const rotated = rect.rotation ? base.rotate(rect.rotation) : base;
+  const { rotation: _r, ...cropRect } = rect;
+  const context = rotated.crop(cropRect);
 
   if (cropW > MAX_WIDTH) context.resize({ width: MAX_WIDTH });
 

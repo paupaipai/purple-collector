@@ -36,6 +36,11 @@ export interface CropRect {
   originY: number;
   width: number;
   height: number;
+  /**
+   * Giro en grados (0, 90, 180, 270, horario) que se aplica ANTES de recortar.
+   * El rect esta en pixeles de la imagen ya girada.
+   */
+  rotation?: number;
 }
 
 interface Props {
@@ -68,6 +73,15 @@ export default function ImageCropper({
   // ese filo quede fuera sin que la persona tenga que hacer nada.
   const initialZoom = guideKind === 'card' ? 1.03 : 1;
 
+  // Giro elegido con el boton "Girar". Algunas camaras de Android guardan la
+  // foto acostada cuando el telefono esta plano (photocard sobre la mesa): el
+  // sensor no sabe donde es "arriba". Girar aca lo corrige para cualquier foto.
+  const [rotation, setRotation] = useState(0);
+  const sideways = rotation % 180 !== 0;
+  // Medidas de la imagen tal como se ve, ya girada.
+  const viewW = sideways ? imageHeight : imageWidth;
+  const viewH = sideways ? imageWidth : imageHeight;
+
   /**
    * El boton atras de Android lo daba el Modal; aqui hay que atenderlo a mano.
    */
@@ -92,9 +106,9 @@ export default function ImageCropper({
 
   // Escala minima: la imagen tiene que CUBRIR el marco, nunca dejar huecos.
   const baseScale = useMemo(() => {
-    if (!imageWidth || !imageHeight) return 1;
-    return Math.max(frame.w / imageWidth, frame.h / imageHeight);
-  }, [frame.w, frame.h, imageWidth, imageHeight]);
+    if (!viewW || !viewH) return 1;
+    return Math.max(frame.w / viewW, frame.h / viewH);
+  }, [frame.w, frame.h, viewW, viewH]);
 
   // Multiplicador del usuario sobre baseScale. Nunca baja de 1 para que el
   // invariante de cobertura se mantenga solo.
@@ -115,13 +129,14 @@ export default function ImageCropper({
     offsetRef.current = { x: 0, y: 0 };
     setZoom(initialZoom);
     setOffset({ x: 0, y: 0 });
+    setRotation(0);
   }, [visible, uri, initialZoom]);
   const gestureStart = useRef({ x: 0, y: 0, zoom: 1, distance: 0 });
 
   /** Impide que la imagen se despegue del marco. */
   const clamp = (x: number, y: number, z: number) => {
-    const shownW = imageWidth * baseScale * z;
-    const shownH = imageHeight * baseScale * z;
+    const shownW = viewW * baseScale * z;
+    const shownH = viewH * baseScale * z;
     const maxX = Math.max(0, (shownW - frame.w) / 2);
     const maxY = Math.max(0, (shownH - frame.h) / 2);
     return {
@@ -179,7 +194,16 @@ export default function ImageCropper({
       offsetRef.current = clamped;
       setOffset(clamped);
     },
-  }), [baseScale, frame.w, frame.h, imageWidth, imageHeight]);
+  }), [baseScale, frame.w, frame.h, viewW, viewH]);
+
+  /** Gira 90 grados en sentido horario y vuelve a centrar. */
+  const rotate = () => {
+    setRotation(r => (r + 90) % 360);
+    zoomRef.current = initialZoom;
+    offsetRef.current = { x: 0, y: 0 };
+    setZoom(initialZoom);
+    setOffset({ x: 0, y: 0 });
+  };
 
   const reset = () => {
     zoomRef.current = initialZoom;
@@ -202,8 +226,8 @@ export default function ImageCropper({
   /** Pasa el marco de coordenadas de pantalla a pixeles de la imagen. */
   const confirm = () => {
     const scale = baseScale * zoomRef.current;
-    const shownW = imageWidth * scale;
-    const shownH = imageHeight * scale;
+    const shownW = viewW * scale;
+    const shownH = viewH * scale;
 
     const cropW = Math.round(frame.w / scale);
     const cropH = Math.round(frame.h / scale);
@@ -213,15 +237,19 @@ export default function ImageCropper({
     onConfirm({
       // El redondeo puede sacar un pixel fuera de rango y el manipulador falla
       // con un rect que no cabe, asi que se acota al tamano real.
-      originX: Math.min(Math.max(0, originX), Math.max(0, imageWidth - cropW)),
-      originY: Math.min(Math.max(0, originY), Math.max(0, imageHeight - cropH)),
-      width: Math.min(cropW, imageWidth),
-      height: Math.min(cropH, imageHeight),
+      originX: Math.min(Math.max(0, originX), Math.max(0, viewW - cropW)),
+      originY: Math.min(Math.max(0, originY), Math.max(0, viewH - cropH)),
+      width: Math.min(cropW, viewW),
+      height: Math.min(cropH, viewH),
+      rotation,
     });
   };
 
-  const shownW = imageWidth * baseScale * zoom;
-  const shownH = imageHeight * baseScale * zoom;
+  // La caja de la imagen va con sus medidas SIN girar; el giro es visual y es
+  // alrededor de su centro, que coincide con el del marco. Asi lo que se ve
+  // ocupa viewW x viewH, que es lo que miden clamp() y confirm().
+  const boxW = imageWidth * baseScale * zoom;
+  const boxH = imageHeight * baseScale * zoom;
 
   // NO es un <Modal> a proposito.
   //
@@ -248,9 +276,13 @@ export default function ImageCropper({
             <Image
               source={{ uri }}
               style={{
-                width: shownW,
-                height: shownH,
-                transform: [{ translateX: offset.x }, { translateY: offset.y }],
+                width: boxW,
+                height: boxH,
+                transform: [
+                  { translateX: offset.x },
+                  { translateY: offset.y },
+                  { rotate: `${rotation}deg` },
+                ],
               }}
               contentFit="fill"
             />
@@ -271,6 +303,10 @@ export default function ImageCropper({
           </TouchableOpacity>
           <TouchableOpacity onPress={reset} activeOpacity={0.7} style={styles.reset}>
             <Text style={styles.resetText}>{t('cropReset')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity onPress={rotate} activeOpacity={0.7} style={styles.rotateBtn}
+            accessibilityRole="button" accessibilityLabel={t('cropRotate')}>
+            <Text style={styles.rotateText}>↻ {t('cropRotate')}</Text>
           </TouchableOpacity>
           <TouchableOpacity onPress={() => stepZoom(0.05)} activeOpacity={0.7} style={styles.zoomBtn}
             accessibilityRole="button" accessibilityLabel="+">
@@ -331,6 +367,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   reset: { paddingVertical: 6, paddingHorizontal: 12 },
+  rotateBtn: {
+    height: 40, paddingHorizontal: 14, borderRadius: 20,
+    alignItems: 'center', justifyContent: 'center',
+    borderWidth: 1, borderColor: COLORS.borderActive, backgroundColor: 'rgba(168,85,247,0.12)',
+  },
+  rotateText: { fontSize: 13, fontWeight: '800', color: COLORS.purple3 },
   resetText: { fontSize: 12, fontWeight: '700', color: COLORS.purple3 },
   actions: { flexDirection: 'row', gap: 10, marginTop: 18, width: '100%', maxWidth: 380 },
   btn: { flex: 1, alignItems: 'center', paddingVertical: 13, borderRadius: 12 },
